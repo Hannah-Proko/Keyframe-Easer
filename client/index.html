@@ -1,0 +1,318 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="UTF-8">
+<title>Keyframe Easer</title>
+<script src="CSInterface.js"></script>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body {
+    font-family: 'Segoe UI', Arial, sans-serif;
+    font-size: 12px; color: #e0e0e0; background: #232323;
+    padding: 12px; user-select: none;
+  }
+  h2 { font-size: 14px; font-weight: 600; margin-bottom: 12px; color: #fff; }
+  .section {
+    background: #2a2a2a; border: 1px solid #3a3a3a;
+    border-radius: 6px; padding: 12px; margin-bottom: 10px;
+  }
+  .section-title {
+    font-size: 11px; font-weight: 600; color: #aaa;
+    text-transform: uppercase; letter-spacing: 0.5px; margin-bottom: 10px;
+  }
+  .canvas-wrap { display: flex; justify-content: center; margin-bottom: 12px; }
+  canvas { background: #1a1a1a; border: 1px solid #444; border-radius: 4px; }
+  .preset-row { display: flex; gap: 6px; margin-bottom: 12px; }
+  .preset-btn {
+    flex: 1; padding: 8px; background: #333; border: 1px solid #555;
+    border-radius: 4px; color: #ddd; font-size: 12px; font-weight: 600;
+    cursor: pointer; text-align: center;
+  }
+  .preset-btn:hover { background: #444; border-color: #888; }
+  .preset-btn.active { background: #0066cc; border-color: #0088ff; color: #fff; }
+  .slider-group { margin-bottom: 10px; }
+  .slider-label { display: flex; justify-content: space-between; margin-bottom: 4px; }
+  .slider-label span { font-size: 12px; color: #ccc; }
+  .slider-label .val { color: #0088ff; font-weight: 600; font-variant-numeric: tabular-nums; }
+  input[type="range"] { width: 100%; accent-color: #0088ff; height: 18px; }
+  .prop-list { max-height: 120px; overflow-y: auto; margin-bottom: 8px; }
+  .prop-item {
+    display: flex; align-items: center; padding: 4px 6px;
+    border-radius: 3px; cursor: pointer; font-size: 11px;
+  }
+  .prop-item:hover { background: #333; }
+  .prop-item input { margin-right: 6px; }
+  .refresh-btn {
+    background: none; border: 1px solid #555; border-radius: 3px;
+    color: #aaa; padding: 3px 8px; font-size: 10px; cursor: pointer; float: right;
+  }
+  .refresh-btn:hover { border-color: #888; color: #ddd; }
+  .btn-row { display: flex; gap: 8px; }
+  .apply-btn {
+    flex: 1; padding: 12px; background: #0066cc; border: none; border-radius: 6px;
+    color: #fff; font-size: 13px; font-weight: 600; cursor: pointer;
+  }
+  .apply-btn:hover { background: #0077ee; }
+  .apply-btn:disabled { background: #444; color: #888; cursor: not-allowed; }
+  .restore-btn {
+    padding: 12px 16px; background: #333; border: 1px solid #555;
+    border-radius: 6px; color: #ddd; font-size: 13px; font-weight: 600; cursor: pointer;
+  }
+  .restore-btn:hover { background: #444; border-color: #888; }
+  .restore-btn:disabled { background: #2a2a2a; color: #666; cursor: not-allowed; }
+  .status { margin-top: 8px; font-size: 11px; color: #888; text-align: center; min-height: 16px; }
+</style>
+</head>
+<body>
+
+<h2>Keyframe Easer</h2>
+
+<div class="section">
+  <div class="section-title">Easing Curve</div>
+  <div class="preset-row">
+    <button class="preset-btn" id="presetSnap" data-peak="30" data-strength="85">Snap</button>
+    <button class="preset-btn active" id="presetHardSnap" data-peak="20" data-strength="95">Hard Snap</button>
+  </div>
+  <div class="canvas-wrap">
+    <canvas id="bezierCanvas" width="260" height="160"></canvas>
+  </div>
+  <div class="slider-group">
+    <div class="slider-label">
+      <span>Speed Peak</span>
+      <span class="val" id="peakVal">20%</span>
+    </div>
+    <input type="range" id="peak" min="10" max="90" value="20">
+  </div>
+  <div class="slider-group">
+    <div class="slider-label">
+      <span>Strength</span>
+      <span class="val" id="strengthVal">95%</span>
+    </div>
+    <input type="range" id="strength" min="10" max="95" value="95">
+  </div>
+</div>
+
+<div class="section">
+  <div class="section-title">
+    Properties
+    <button class="refresh-btn" id="refreshBtn">Refresh</button>
+  </div>
+  <div id="propList" class="prop-list">
+    <div style="color:#666;padding:8px;text-align:center;">Select a clip, then click Refresh</div>
+  </div>
+  <label class="prop-item" style="border-top:1px solid #333;padding-top:6px;margin-top:4px;">
+    <input type="checkbox" id="applyAll" checked> <span>Apply to all properties</span>
+  </label>
+</div>
+
+<div class="btn-row">
+  <button class="apply-btn" id="applyBtn">Apply</button>
+  <button class="restore-btn" id="restoreBtn">Restore</button>
+</div>
+<div class="status" id="status">Select clip &rarr; Refresh &rarr; Apply</div>
+
+<script>
+var csInterface = null;
+try { if (typeof CSInterface !== 'undefined') csInterface = new CSInterface(); } catch (e) {}
+
+function evalScript(script, cb) {
+  if (!csInterface) try { if (typeof CSInterface !== 'undefined') csInterface = new CSInterface(); } catch(e) {}
+  if (csInterface) csInterface.evalScript(script, cb || function(){});
+  else if (cb) cb('{"error":"Open via Window > Extensions in Premiere Pro"}');
+}
+
+var state = { peak: 20, strength: 95, properties: [], selectedProps: new Set(), _firstRender: true };
+
+function getBezierPoints() {
+  var p = state.peak / 100, s = state.strength / 100;
+  return { p1x: p*s, p1y: 0, p2x: 1-(1-p)*s, p2y: 1 };
+}
+
+function cubicBezier(x, p1x, p1y, p2x, p2y) {
+  if (x<=0) return 0; if (x>=1) return 1;
+  var t=x;
+  for (var i=0;i<8;i++) {
+    var cx=3*p1x,bx=3*(p2x-p1x)-cx,ax=1-cx-bx;
+    var curX=((ax*t+bx)*t+cx)*t,dx=curX-x;
+    if(Math.abs(dx)<1e-7) break;
+    var slope=(3*ax*t+2*bx)*t+cx;
+    if(Math.abs(slope)<1e-7) break;
+    t-=dx/slope;
+  }
+  t=Math.max(0,Math.min(1,t));
+  var cy=3*p1y,by=3*(p2y-p1y)-cy,ay=1-cy-by;
+  return ((ay*t+by)*t+cy)*t;
+}
+
+var canvas=document.getElementById('bezierCanvas');
+var ctx=canvas.getContext('2d');
+var W=260,H=160,pad=20,gw=W-pad*2,gh=H-pad*2;
+function toC(x,y){return [pad+x*gw,H-pad-y*gh];}
+
+function drawCurve() {
+  var bp=getBezierPoints();
+  ctx.clearRect(0,0,W,H);
+  ctx.strokeStyle='#333';ctx.lineWidth=1;ctx.beginPath();
+  for(var i=0;i<=4;i++){var x=pad+gw/4*i;ctx.moveTo(x,pad);ctx.lineTo(x,H-pad);var y=pad+gh/4*i;ctx.moveTo(pad,y);ctx.lineTo(W-pad,y);}
+  ctx.stroke();
+  ctx.strokeStyle='#444';ctx.lineWidth=1;ctx.setLineDash([3,3]);ctx.beginPath();
+  var s=toC(0,0),e=toC(1,1);ctx.moveTo(s[0],s[1]);ctx.lineTo(e[0],e[1]);ctx.stroke();ctx.setLineDash([]);
+  ctx.strokeStyle='#0088ff';ctx.lineWidth=2.5;ctx.beginPath();
+  var p0=toC(0,0),cp1=toC(bp.p1x,bp.p1y),cp2=toC(bp.p2x,bp.p2y),p3=toC(1,1);
+  ctx.moveTo(p0[0],p0[1]);ctx.bezierCurveTo(cp1[0],cp1[1],cp2[0],cp2[1],p3[0],p3[1]);ctx.stroke();
+  ctx.strokeStyle='#ff6600';ctx.lineWidth=1.5;ctx.globalAlpha=0.6;ctx.beginPath();
+  var maxV=0,vels=[];
+  for(var t=0;t<=1;t+=0.005){var y1=cubicBezier(t,bp.p1x,bp.p1y,bp.p2x,bp.p2y);var y2=cubicBezier(Math.min(t+0.005,1),bp.p1x,bp.p1y,bp.p2x,bp.p2y);var v=(y2-y1)/0.005;vels.push({t:t,v:v});if(v>maxV)maxV=v;}
+  var first=true;
+  for(var i=0;i<vels.length;i++){var pt=toC(vels[i].t,vels[i].v/(maxV*1.3));if(first){ctx.moveTo(pt[0],pt[1]);first=false;}else ctx.lineTo(pt[0],pt[1]);}
+  ctx.stroke();ctx.globalAlpha=1;
+  ctx.font='9px sans-serif';
+  ctx.fillStyle='#0088ff';ctx.fillText('value',pad+2,pad-4);
+  ctx.fillStyle='#ff6600';ctx.globalAlpha=0.6;ctx.fillText('velocity',pad+40,pad-4);
+  ctx.globalAlpha=1;ctx.fillStyle='#555';ctx.fillText('time',W-pad-22,H-4);
+}
+
+document.querySelectorAll('.preset-btn').forEach(function(btn) {
+  btn.addEventListener('click', function() {
+    state.peak=parseInt(btn.dataset.peak);
+    state.strength=parseInt(btn.dataset.strength);
+    document.getElementById('peak').value=state.peak;
+    document.getElementById('strength').value=state.strength;
+    document.getElementById('peakVal').textContent=state.peak+'%';
+    document.getElementById('strengthVal').textContent=state.strength+'%';
+    drawCurve();
+    document.querySelectorAll('.preset-btn').forEach(function(b){b.classList.remove('active');});
+    btn.classList.add('active');
+  });
+});
+
+document.getElementById('peak').addEventListener('input', function() {
+  state.peak=parseInt(this.value);
+  document.getElementById('peakVal').textContent=state.peak+'%';
+  drawCurve();
+  document.querySelectorAll('.preset-btn').forEach(function(b){b.classList.remove('active');});
+});
+document.getElementById('strength').addEventListener('input', function() {
+  state.strength=parseInt(this.value);
+  document.getElementById('strengthVal').textContent=state.strength+'%';
+  drawCurve();
+  document.querySelectorAll('.preset-btn').forEach(function(b){b.classList.remove('active');});
+});
+
+document.getElementById('refreshBtn').addEventListener('click', refreshProperties);
+
+function refreshProperties() {
+  evalScript('listKeyframedProperties()', function(result) {
+    try {
+      var data=JSON.parse(result);
+      if(data.error){document.getElementById('propList').innerHTML='<div style="color:#f66;padding:8px;text-align:center;">'+data.error+'</div>';return;}
+      state.properties=data.properties;
+      renderProperties();
+    } catch(e) {
+      document.getElementById('propList').innerHTML='<div style="color:#f66;padding:8px;text-align:center;">Error: '+e.message+'</div>';
+    }
+  });
+}
+
+function renderProperties() {
+  var prevLabels = {};
+  if (!state._firstRender) {
+    state.selectedProps.forEach(function(idx) {
+      if (state.properties[idx]) prevLabels[state.properties[idx].label] = true;
+    });
+  }
+  var html='';
+  state.properties.forEach(function(p,i) {
+    var checked = state._firstRender ? true : prevLabels.hasOwnProperty(p.label);
+    html+='<label class="prop-item"><input type="checkbox" data-idx="'+i+'" class="prop-check"'+(checked?' checked':'')+' > <span>'+p.label+' ('+p.keyCount+' keys)</span></label>';
+  });
+  document.getElementById('propList').innerHTML=html;
+  state.selectedProps.clear();
+  document.querySelectorAll('.prop-check').forEach(function(cb) {
+    if (cb.checked) state.selectedProps.add(parseInt(cb.dataset.idx));
+    cb.addEventListener('change', function() {
+      var idx=parseInt(this.dataset.idx);
+      if(this.checked) state.selectedProps.add(idx); else state.selectedProps.delete(idx);
+      syncApplyAll();
+    });
+  });
+  state._firstRender = false;
+  syncApplyAll();
+}
+
+var applyAllEl = document.getElementById('applyAll');
+function syncApplyAll() {
+  var all = document.querySelectorAll('.prop-check');
+  applyAllEl.checked = all.length > 0 && state.selectedProps.size === all.length;
+}
+applyAllEl.addEventListener('change', function() {
+  var checks = document.querySelectorAll('.prop-check');
+  state.selectedProps.clear();
+  checks.forEach(function(cb) {
+    cb.checked = applyAllEl.checked;
+    if(applyAllEl.checked) state.selectedProps.add(parseInt(cb.dataset.idx));
+  });
+});
+
+function buildParams(extra) {
+  var bp=getBezierPoints();
+  var p={p1x:bp.p1x,p1y:bp.p1y,p2x:bp.p2x,p2y:bp.p2y,clipIdx:0,applyAll:applyAllEl.checked};
+  if(extra) for(var k in extra) p[k]=extra[k];
+  return p;
+}
+
+document.getElementById('applyBtn').addEventListener('click', function() {
+  var btn=this, status=document.getElementById('status');
+  btn.disabled=true; btn.textContent='Applying...'; status.textContent='';
+  if(applyAllEl.checked) {
+    var params=JSON.stringify(buildParams());
+    evalScript("applyEasing('"+params.replace(/'/g,"\\'")+"')", function(r){finishApply(r,btn,status);});
+  } else {
+    var count=0, total=state.selectedProps.size;
+    if(!total){status.textContent='Select a property first';status.style.color='#f66';btn.disabled=false;btn.textContent='Apply';return;}
+    state.selectedProps.forEach(function(idx) {
+      var p=state.properties[idx];
+      var params=JSON.stringify(buildParams({clipIdx:p.clipIdx,compIdx:p.compIdx,propIdx:p.propIdx,applyAll:false}));
+      evalScript("applyEasing('"+params.replace(/'/g,"\\'")+"')", function(r){count++;if(count>=total)finishApply(r,btn,status);});
+    });
+  }
+});
+
+function finishApply(r,btn,status) {
+  btn.disabled=false; btn.textContent='Apply';
+  try{var d=JSON.parse(r);if(d.error){status.textContent=d.error;status.style.color='#f66';}
+  else{status.textContent='Applied to '+d.applied+' properties';status.style.color='#6f6';}}
+  catch(e){status.textContent='Done!';status.style.color='#6f6';}
+}
+
+document.getElementById('restoreBtn').addEventListener('click', function() {
+  var btn=this, status=document.getElementById('status');
+  btn.disabled=true; btn.textContent='Restoring...'; status.textContent='';
+  if(applyAllEl.checked) {
+    var params=JSON.stringify({applyAll:true,clipIdx:0});
+    evalScript("restoreKeyframes('"+params.replace(/'/g,"\\'")+"')", function(r){finishRestore(r,btn,status);});
+  } else {
+    var count=0, total=state.selectedProps.size;
+    if(!total){status.textContent='Select a property first';status.style.color='#f66';btn.disabled=false;btn.textContent='Restore';return;}
+    state.selectedProps.forEach(function(idx) {
+      var p=state.properties[idx];
+      var params=JSON.stringify({clipIdx:p.clipIdx,compIdx:p.compIdx,propIdx:p.propIdx,applyAll:false});
+      evalScript("restoreKeyframes('"+params.replace(/'/g,"\\'")+"')", function(r){count++;if(count>=total)finishRestore(r,btn,status);});
+    });
+  }
+});
+
+function finishRestore(r,btn,status) {
+  btn.disabled=false; btn.textContent='Restore';
+  try{var d=JSON.parse(r);if(d.error){status.textContent=d.error;status.style.color='#f66';}
+  else{status.textContent='Restored!';status.style.color='#6f6';}}
+  catch(e){status.textContent='Restored!';status.style.color='#6f6';}
+}
+
+drawCurve();
+refreshProperties();
+if (csInterface) csInterface.addEventListener('com.adobe.SelectionChanged', function(){ refreshProperties(); });
+setInterval(refreshProperties, 2000);
+</script>
+</body>
+</html>
